@@ -1,0 +1,51 @@
+{
+  "name": "@willowai/plugins",
+  "version": "1.0.0",
+  "description": "Connect Claude to your company's Willow plugin marketplace",
+  "type": "module",
+  "bin": {
+    "willow-plugins": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "type-check": "tsc --noEmit",
+    "test": "vitest run",
+    "format": "prettier --write src",
+    "format:check": "prettier --check src",
+    "prepublishOnly": "rm -rf dist && npm run build"
+  },
+  "keywords": [
+    "willow",
+    "claude",
+    "claude-code",
+    "claude-desktop",
+    "plugins",
+    "marketplace",
+    "cli"
+  ],
+  "homepage": "https://docs.withwillow.ai",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/withwillowai/plugins.git"
+  },
+  "bugs": {
+    "url": "https://github.com/withwillowai/plugins/issues"
+  },
+  "author": "Willow",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

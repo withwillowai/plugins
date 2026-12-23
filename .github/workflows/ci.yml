@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run type-check
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run build
+      # What we publish has to run on the oldest Node we claim to support.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 18
+      - run: node dist/cli.js --version
+      - run: node dist/cli.js marketplace logout --base-url https://acme.withwillow.ai
