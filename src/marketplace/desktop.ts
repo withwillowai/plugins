@@ -57,7 +57,8 @@ export function desktopEntry(
 ) {
   return {
     source: "url",
-    url: `${server}/api/claude-marketplace/marketplace.json?client=claude-desktop-inference`,
+    // Claude Desktop refuses an address with a query, so this has no "?client=".
+    url: `${server}/api/claude-marketplace/marketplace.json`,
     credentialKind: "credentialHelper",
     credentialHelper: program,
     installationPreference,

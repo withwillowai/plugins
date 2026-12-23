@@ -149,9 +149,9 @@ test("adds the marketplace and installs the plugin, twice", unix, async () => {
     extraKnownMarketplaces: { "acme-personal": entry() },
   })
   assert.equal(fs.statSync(settingsFile).mode & 0o777, 0o600)
-  // No "?client=", which would mark Claude as connected in the portal.
+  // Not a Claude app's name, so the portal doesn't mark one as connected.
   assert.deepEqual(catalogRequests, [
-    "/api/claude-marketplace/marketplace.json Bearer saved-access",
+    "/api/claude-marketplace/marketplace.json?client=setup Bearer saved-access",
   ])
   const [register, update, install] = claudeRuns()
   assert.match(register!, /^sync=1 --setting-sources user .* -p \/usage$/)

@@ -205,7 +205,7 @@ test(
       allowedPluginMarketplaces: [
         {
           source: "url",
-          url: `${url}?client=claude-desktop-inference`,
+          url,
           credentialKind: "credentialHelper",
           credentialHelper: systemFile(),
           installationPreference: "auto_install",

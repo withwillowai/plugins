@@ -55,6 +55,23 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
+test("gives Claude Desktop an address it accepts", () => {
+  const url = new URL(entry.url)
+  assert.strictEqual(url.search + url.hash + url.username, "")
+  assert.strictEqual(url.protocol, "https:")
+})
+
+test("repairs the entry that 1.0.0 wrote", () => {
+  const broken = {
+    ...entry,
+    url: `${entry.url}?client=claude-desktop-inference`,
+  }
+  configure({ allowedPluginMarketplaces: [broken] })
+
+  assert.strictEqual(addToDesktopConfig(dir, entry).status, "written")
+  assert.deepStrictEqual(read().allowedPluginMarketplaces, [entry])
+})
+
 test("adds the marketplace and keeps everything else", () => {
   const other = {
     source: "url",

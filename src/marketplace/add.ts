@@ -164,8 +164,9 @@ interface Catalog {
 async function fetchCatalog(server: string, token: string): Promise<Catalog> {
   let response: Response
   try {
-    // No "?client=": with it, the portal records Claude as connected.
-    response = await fetch(marketplaceUrl(server), {
+    // The portal records a Claude app as connected for "?client=<app>", and
+    // takes a fetch with no "client" for Claude Desktop. This is neither.
+    response = await fetch(`${marketplaceUrl(server)}?client=setup`, {
       headers: { Authorization: `Bearer ${token}` },
       redirect: "manual",
       signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
