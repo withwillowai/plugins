@@ -47,8 +47,12 @@ export const appCodexPaths = (
   home: string = os.homedir(),
 ): string[] =>
   platform === "darwin"
-    ? ["/Applications", path.join(home, "Applications")].map((dir) =>
-        path.join(dir, "ChatGPT.app/Contents/Resources/codex-cli/bin/codex"),
+    ? ["/Applications", path.posix.join(home, "Applications")].map((dir) =>
+        // macOS paths, whichever system builds them.
+        path.posix.join(
+          dir,
+          "ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+        ),
       )
     : []
 
