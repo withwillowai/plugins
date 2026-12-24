@@ -1,7 +1,8 @@
 /**
  * The `marketplace` command.
  *
- * `add` sets up Claude Code (add.ts) or Claude Desktop (desktop.ts). `token`, `login` and `logout`
+ * `add` sets up Claude Code (add.ts) or Claude Desktop (desktop.ts), and Codex or Copilot, or with
+ * `--repo` any of them from a marketplace kept in git (git.ts). `token`, `login` and `logout`
  * sign in from this package (signin.ts), which is what Claude Code
  * runs. `install` and `uninstall` manage
  * `willow-claude-marketplace`, the program Claude Desktop runs. It's released
@@ -21,6 +22,16 @@ import {
   writeAtomically,
 } from "./add.ts"
 import {
+  addGitMarketplace,
+  addSignInMarketplace,
+  appCodexPaths,
+  GIT_CLIENTS,
+  isRepo,
+  type GitClient,
+  type SignInGitClient,
+} from "./git.ts"
+import { removeGitSignIn } from "./git-signin.ts"
+import {
   addToDesktop,
   claudeDesktopDir,
   desktopEntry,
@@ -33,6 +44,7 @@ import {
   openBrowser,
   runSignIn,
   startLoginProcess,
+  gitCredential,
   type SignInCommand,
   type SignInDeps,
 } from "./signin.ts"
@@ -47,6 +59,15 @@ In one command:
              program, add the marketplace to Claude's settings and sign in.
              Run with sudo, or add --user to install for you only.
              --available: plugins are installed by hand in Claude.
+  add --client codex|github-copilot
+             The same marketplace for Codex or GitHub Copilot CLI: sign in,
+             let git use that sign-in and, with --plugin <name>, install it.
+
+From your company's git repository:
+  add --repo <owner/repo or https URL> --client <client> --plugin <name>
+             Add the repository to Claude Code, Codex or GitHub Copilot CLI
+             and install the plugin. <client> is claude-code, codex or
+             github-copilot. Uses your own git access; needs no --org.
 
 Sign-in, with nothing to install (Claude Code):
   token      Print the headers for your Willow plugin marketplace as JSON.
@@ -77,6 +98,8 @@ export interface MarketplaceDeps extends SignInDeps, DesktopDeps {
   userDir: string
   /** Who must own a system-wide install on macOS and Linux. */
   adminUid: number
+  /** Where a desktop app keeps its own `codex`. */
+  codexApps: string[]
 }
 
 /** Where the program goes, system-wide or for the current user. */
@@ -112,6 +135,7 @@ function defaultDeps(): MarketplaceDeps {
     systemDir: installDir(false, process.platform),
     userDir: installDir(true, process.platform),
     adminUid: 0,
+    codexApps: appCodexPaths(),
     becomeInvokingUser,
     // Read after becomeInvokingUser, so they are the user's and not root's.
     claudeDesktop: () => ({
@@ -125,6 +149,20 @@ type MarketplaceArgs =
   | { command: "install"; server: string; user: boolean }
   | { command: "uninstall"; user: boolean }
   | { command: "add"; server: string; plugin?: string }
+  | {
+      command: "add-signin"
+      server: string
+      client: SignInGitClient
+      plugin?: string
+    }
+  | { command: "git-credential"; server: string; operation: string }
+  | {
+      command: "add-git"
+      client: GitClient
+      repo: string
+      plugin?: string
+      marketplace?: string
+    }
   | {
       command: "add-desktop"
       server: string
@@ -153,6 +191,21 @@ export function parseMarketplaceArgs(
   env: NodeJS.ProcessEnv = process.env,
 ): MarketplaceArgs | { error: string } {
   const [name, ...rest] = argv
+  // git runs this one, with what it wants done as the last argument.
+  if (name === "git-credential") {
+    const [flag, address, operation, ...extra] = rest
+    if (flag !== "--base-url" || !address || !operation || extra.length) {
+      return { error: "git-credential is for git to run" }
+    }
+    const parsed = parseMarketplaceArgs(["login", "--base-url", address], env)
+    return "error" in parsed
+      ? parsed
+      : {
+          command: "git-credential",
+          server: (parsed as { server: string }).server,
+          operation,
+        }
+  }
   const command = COMMANDS.find((candidate) => candidate === name)
   if (!command) {
     return {
@@ -169,6 +222,9 @@ export function parseMarketplaceArgs(
   let available = false
   let plugin: string | undefined
   let client = "claude-code"
+  let repo: string | undefined
+  let marketplace: string | undefined
+  let portalFlag: string | undefined
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i]!
     if (arg === "--user" && (installer || command === "add")) {
@@ -183,27 +239,62 @@ export function parseMarketplaceArgs(
     const flag = eq === -1 ? arg : arg.slice(0, eq)
     const isPlugin = flag === "--plugin" && command === "add"
     const isClient = flag === "--client" && command === "add"
-    if (flag !== "--org" && flag !== "--base-url" && !isPlugin && !isClient) {
+    const isRepoFlag = flag === "--repo" && command === "add"
+    const isPortal = flag === "--org" || flag === "--base-url"
+    if (!isPortal && !isPlugin && !isClient && !isRepoFlag) {
       return { error: `Unknown option "${arg}"` }
     }
+    if (isPortal) portalFlag = flag
     const value = eq === -1 ? rest[++i] : arg.slice(eq + 1)
     if (!value || value.startsWith("--")) {
       return { error: `Missing value for ${flag}` }
     }
     if (isClient) {
-      if (value !== "claude-code" && value !== "claude-desktop") {
-        return { error: `--client is claude-code or claude-desktop` }
+      if (value !== "claude-desktop" && !GIT_CLIENTS.includes(value)) {
+        return {
+          error: `--client is claude-code, claude-desktop, codex or github-copilot`,
+        }
       }
       client = value
+    } else if (isRepoFlag) {
+      if (!isRepo(value)) {
+        return { error: "--repo is owner/repo or an https git URL" }
+      }
+      repo = value
     } else if (isPlugin) {
-      if (!isName(value)) return { error: `"${value}" is not a plugin name` }
-      plugin = value
+      const [name, at, ...extra] = value.split("@")
+      if (!isName(name) || (at !== undefined && !isName(at)) || extra.length) {
+        return { error: `"${value}" is not a plugin name` }
+      }
+      plugin = name
+      marketplace = at
     } else if (flag === "--org") {
       org = value
       baseUrl = undefined
     } else baseUrl = value
   }
   if (command === "uninstall") return { command, user }
+  if (repo) {
+    if (client === "claude-desktop") {
+      return { error: "--repo doesn't go with --client claude-desktop" }
+    }
+    if (user || available) {
+      return {
+        error: `${user ? "--user" : "--available"} goes with --client claude-desktop`,
+      }
+    }
+    if (portalFlag) return { error: `--repo doesn't take ${portalFlag}` }
+    return {
+      command: "add-git",
+      client: client as GitClient,
+      repo,
+      plugin,
+      marketplace,
+    }
+  }
+  if (marketplace) {
+    return { error: "--plugin <name>@<marketplace> goes with --repo" }
+  }
   if (client === "claude-desktop" && plugin) {
     return { error: "Claude Desktop installs every plugin; leave out --plugin" }
   }
@@ -235,6 +326,17 @@ export function parseMarketplaceArgs(
   }
   const server = url.origin
   if (command === "install") return { command, server, user }
+  if (
+    command === "add" &&
+    (client === "codex" || client === "github-copilot")
+  ) {
+    if (user || available) {
+      return {
+        error: `${user ? "--user" : "--available"} goes with --client claude-desktop`,
+      }
+    }
+    return { command: "add-signin", server, client, plugin }
+  }
   if (command === "add") {
     return client === "claude-desktop"
       ? { command: "add-desktop", server, user, available }
@@ -480,6 +582,19 @@ export async function runMarketplaceCli(
   }
 
   const deps = { ...defaultDeps(), ...overrides }
+  if (args.command === "git-credential") {
+    let request = ""
+    if (args.operation === "get") {
+      for await (const chunk of process.stdin) request += chunk
+    }
+    return gitCredential(args.operation, args.server, request, deps)
+  }
+  if (args.command === "add-signin") {
+    return addSignInMarketplace(args, deps, deps.codexApps)
+  }
+  if (args.command === "add-git") {
+    return addGitMarketplace(args, deps.print, deps.codexApps)
+  }
   if (args.command === "add") {
     try {
       return await addMarketplace(args.server, args.plugin, deps)
@@ -493,6 +608,7 @@ export async function runMarketplaceCli(
     args.command !== "uninstall" &&
     args.command !== "add-desktop"
   ) {
+    if (args.command === "logout") await removeGitSignIn(args.server)
     return runSignIn(args.command, args.server, deps)
   }
   // Under sudo, "your own" folder would be root's.

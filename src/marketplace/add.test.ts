@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, test, vi } from "vitest"
-import { claudeInvocation, findClaude } from "./add.ts"
+import { findProgram, programInvocation } from "./add.ts"
 import { parseMarketplaceArgs, runMarketplaceCli } from "./cli.ts"
 
 // The fake `claude` is a shell script.
@@ -290,14 +290,14 @@ test("finds claude, but not one in a project", unix, () => {
   fs.copyFileSync(path.join(root, "bin", "claude"), `${project}/claude`)
   const found = path.join(root, "bin", "claude")
   const PATH = [project, "bin", "", path.join(root, "bin")].join(":")
-  assert.equal(findClaude({ PATH }), found)
-  assert.equal(findClaude({ PATH: `${project}:.` }), null)
+  assert.equal(findProgram("claude", { PATH }), found)
+  assert.equal(findProgram("claude", { PATH: `${project}:.` }), null)
 })
 
 test("runs claude.cmd through cmd.exe on Windows", () => {
   const cmd = "C:\\Users\\a b\\AppData\\Roaming\\npm\\claude.cmd"
   const args = ["plugin", "install", "demo@acme-personal"]
-  const windows = claudeInvocation(cmd, args, "win32", {})
+  const windows = programInvocation(cmd, args, "win32", {})
   assert.equal(windows.file, "C:\\Windows\\System32\\cmd.exe")
   assert.deepEqual(windows.args, [
     "/d",
@@ -306,5 +306,5 @@ test("runs claude.cmd through cmd.exe on Windows", () => {
     `""${cmd}" "plugin" "install" "demo@acme-personal""`,
   ])
   assert.equal(windows.windowsVerbatimArguments, true)
-  assert.equal(claudeInvocation("C:\\claude.exe", args, "win32").args, args)
+  assert.equal(programInvocation("C:\\claude.exe", args, "win32").args, args)
 })

@@ -1,15 +1,63 @@
 # @willowai/plugins
 
-Connect Claude to your company's private plugin marketplace in
+Set up your company's private plugin marketplace from
 [Willow](https://withwillow.ai). Your admin turns the marketplace on in Willow,
-and the Willow portal shows the command with your company's address already
-filled in. You need Node.js 18 or newer.
+and the Willow portal shows the command already filled in. You need Node.js 18
+or newer.
+
+There are two kinds of marketplace: one your company keeps in a git repository
+(Claude Code, Codex, GitHub Copilot CLI), and one Willow serves to each user from
+the portal (Claude Code, Claude Desktop, Codex, GitHub Copilot CLI).
+
+## From your company's git repository
+
+```bash
+npx -y @willowai/plugins@latest marketplace add --client codex --repo acme/plugins --plugin demo@acme-marketplace
+```
+
+`--client` is `claude-code`, `codex` or `github-copilot`. It adds the repository
+to that tool if it isn't there yet, refreshes it if it is, and installs the
+plugin, using the tool's own `plugin` commands. On macOS, `--client codex` also
+works with only the ChatGPT desktop app installed: it uses the `codex` inside the
+app, and the app and the command line share their plugins. `--repo` is `owner/repo` on
+GitHub or an https git URL. You need to be able to read it with git: the command
+doesn't sign you in to it.
+
+The part after `@` in `--plugin` is the marketplace's name. When the tool
+already has that name from somewhere else, nothing is changed. Without
+`--plugin` the marketplace is added and you're told how to install from it.
+Cursor isn't here: an admin imports the repository in the Cursor dashboard.
+
+## The marketplace Willow serves
+
+It holds the plugins your own groups give you, and you don't need git access to
+anything.
+
+### Codex and GitHub Copilot CLI
+
+```bash
+npx -y @willowai/plugins@latest marketplace add --client codex --base-url https://acme.withwillow.ai --plugin demo
+```
+
+`--client` is `codex` or `github-copilot`. It signs you in, adds your
+marketplace to the tool and installs the plugin. These tools install from git, so
+Willow serves your marketplace as a read-only repository, and the command tells
+git to use your Willow sign-in for that one address. It copies itself to
+`~/.willow/plugins-cli` for that and adds a `credential.<address>.helper` entry
+to your global git config. `marketplace logout` removes the entry and the
+sign-in. Codex (and the ChatGPT desktop app) updates the plugins by itself when
+it starts; for Copilot, run the command again.
 
 Claude Code signs in with this package. Claude Desktop on your own model
 provider ("third-party inference") needs a program installed, which one command
 does. Signing in once works for both on the same computer.
 
-## Claude Code
+You sign in once. The sign-in can only download your plugins, so it renews by
+itself, without your organization's session limits, until you sign out or lose
+access. If it ever stops working, a browser tab asks you to sign in again, at
+most once a day.
+
+### Claude Code
 
 Nothing to install and no admin rights. Run this once, without `sudo`:
 
@@ -59,7 +107,7 @@ your `marketplace.json`:
 signed out it opens the browser and exits with an error; plugins arrive on
 Claude's next check. `marketplace logout` removes the sign-in.
 
-## Claude Desktop
+### Claude Desktop
 
 For Claude Desktop on your own model provider. Set the provider up in Claude
 first, then run:

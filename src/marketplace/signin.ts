@@ -38,8 +38,11 @@ const RENEW_WAIT_MS = 1000
 // `register` and the code exchange happen while the user is waiting anyway.
 const SIGN_IN_REQUEST_TIMEOUT_MS = 20 * 1000
 const SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000
-// Claude checks every few minutes; don't open a tab on each check.
-const REOPEN_AFTER_MS = 30 * 60 * 1000
+// Claude checks every few minutes; an ignored sign-in tab comes back once a day.
+const REOPEN_AFTER_MS = 24 * 60 * 60 * 1000
+// Asks Willow for a token that only downloads plugins. It has no session limit,
+// so one sign-in keeps the plugins updating.
+const MARKETPLACE_RESOURCE = "urn:willow:plugin-marketplace"
 
 interface Session {
   clientId: string
@@ -66,8 +69,11 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 export const npxCommand = (command: SignInCommand | "add", server: string) =>
   `npx -y @willowai/plugins@latest marketplace ${command} --base-url ${server}`
 
+export const willowHome = () =>
+  process.env.WILLOW_HOME || path.join(os.homedir(), ".willow")
+
 function filesFor(server: string) {
-  const home = process.env.WILLOW_HOME || path.join(os.homedir(), ".willow")
+  const home = willowHome()
   const dir = path.join(home, "claude-marketplace")
   const base = path.join(dir, new URL(server).host.replace(/[^a-z0-9.-]/g, "_"))
   return {
@@ -357,6 +363,7 @@ async function signIn(server: string, files: Files, deps: SignInDeps) {
         code_verifier: verifier,
         redirect_uri: redirectUri,
         client_id: clientId,
+        resource: MARKETPLACE_RESOURCE,
       },
       SIGN_IN_REQUEST_TIMEOUT_MS,
     )
@@ -498,6 +505,47 @@ export async function runSignIn(
     say((error as Error).message)
     return 1
   }
+}
+
+/**
+ * git's credential helper for the Willow marketplace repository: the password
+ * is the sign-in's token. Like `token`, it never waits for the user.
+ */
+export async function gitCredential(
+  operation: string,
+  server: string,
+  request: string,
+  deps: SignInDeps,
+): Promise<number> {
+  // git also offers to store or erase what it was given.
+  if (operation !== "get") return 0
+  const asked = new Map(
+    request.split(/\r?\n/).map((line) => {
+      const eq = line.indexOf("=")
+      return [line.slice(0, eq), line.slice(eq + 1)]
+    }),
+  )
+  const { protocol, host } = new URL(server)
+  if (`${asked.get("protocol")}:` !== protocol || asked.get("host") !== host) {
+    return 0
+  }
+  try {
+    const files = filesFor(server)
+    const token = await silentToken(server, files)
+    if (token) {
+      deps.print(`username=willow\npassword=${token}`)
+      return 0
+    }
+    await startSignIn(server, files, deps)
+    say(
+      `Not signed in to Willow. Finish signing in in your browser, or run: ${npxCommand("login", server)}`,
+    )
+  } catch (error) {
+    say((error as Error).message)
+  }
+  // Stops git from asking for a password of its own.
+  deps.print("quit=1")
+  return 0
 }
 
 /**
