@@ -5,7 +5,7 @@ import { MARKETPLACE_USAGE, runMarketplaceCli } from "./marketplace/cli.ts"
 const USAGE = `Usage: willow-plugins <command>
 
 Commands:
-  marketplace   Your company's Willow plugin marketplace for Claude
+  marketplace   Your company's Willow plugin marketplace
 
 Options:
   -h, --help

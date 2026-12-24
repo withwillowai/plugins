@@ -11,10 +11,10 @@ import { isDeepStrictEqual } from "util"
 import { npxCommand, signedInToken, type SignInDeps } from "./signin.ts"
 
 const CATALOG_TIMEOUT_MS = 60 * 1000
-// Each `claude` run may download the marketplace and its plugins.
-const CLAUDE_TIMEOUT_MS = 3 * 60 * 1000
+// Each run may download the marketplace and its plugins.
+const PROGRAM_TIMEOUT_MS = 3 * 60 * 1000
 
-/** Plugin and marketplace names. They end up as arguments to `claude`. */
+/** Plugin and marketplace names. They end up as arguments to other programs. */
 export const isName = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)
 
@@ -212,14 +212,15 @@ async function fetchCatalog(server: string, token: string): Promise<Catalog> {
   }
 }
 
-/** The `claude` on PATH, or null. */
-export function findClaude(
+/** The program of that name on PATH, or null. */
+export function findProgram(
+  program: string,
   env: NodeJS.ProcessEnv = process.env,
 ): string | null {
   const names =
     process.platform === "win32"
-      ? ["claude.exe", "claude.cmd", "claude.bat"]
-      : ["claude"]
+      ? [`${program}.exe`, `${program}.cmd`, `${program}.bat`]
+      : [program]
   for (const entry of (env.PATH ?? env.Path ?? "").split(path.delimiter)) {
     const dir = entry.replace(/^"(.*)"$/, "$1")
     // Skip what could be any project's program: relative entries, and the
@@ -240,19 +241,19 @@ export function findClaude(
   return null
 }
 
-/** How to start `claude`: npm installs it on Windows as a batch file. */
-export function claudeInvocation(
-  claude: string,
+/** How to start a program: npm installs them on Windows as batch files. */
+export function programInvocation(
+  program: string,
   args: string[],
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
 ) {
-  if (platform !== "win32" || !/\.(cmd|bat)$/i.test(claude)) {
-    return { file: claude, args, windowsVerbatimArguments: false }
+  if (platform !== "win32" || !/\.(cmd|bat)$/i.test(program)) {
+    return { file: program, args, windowsVerbatimArguments: false }
   }
   // Node won't start a batch file itself. cmd.exe leaves quoted text alone, and
-  // every argument here is a checked name or a path of our own.
-  const line = [claude, ...args].map((part) => `"${part}"`).join(" ")
+  // every argument here is a checked name or address, or a path of our own.
+  const line = [program, ...args].map((part) => `"${part}"`).join(" ")
   const system = env.SystemRoot || "C:\\Windows"
   return {
     file: env.ComSpec || path.win32.join(system, "System32", "cmd.exe"),
@@ -261,20 +262,26 @@ export function claudeInvocation(
   }
 }
 
-/** The end of what `claude` printed, without colours or tokens. */
+/** The end of what a program printed, without colours or credentials. */
 const lastLines = (output: string) =>
   output
     .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
     .replace(/Bearer\s+[^\s"']+/gi, "Bearer [hidden]")
+    .replace(/\/\/[^/\s"']+@/g, "//[hidden]@")
     .split(/[\r\n]+/)
     .map((line) => line.trim())
     .filter(Boolean)
     .slice(-3)
     .join("\n")
 
-function runClaude(claude: string, args: string[], env: NodeJS.ProcessEnv) {
-  const invocation = claudeInvocation(claude, args)
-  return new Promise<{ ok: boolean; output: string }>((resolve) => {
+export function runProgram(
+  program: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+) {
+  const invocation = programInvocation(program, args)
+  type Result = { ok: boolean; output: string; stdout: string }
+  return new Promise<Result>((resolve) => {
     const child = execFile(
       invocation.file,
       invocation.args,
@@ -282,13 +289,17 @@ function runClaude(claude: string, args: string[], env: NodeJS.ProcessEnv) {
         env,
         // Not the current folder, whose project settings would apply.
         cwd: os.homedir(),
-        timeout: CLAUDE_TIMEOUT_MS,
+        timeout: PROGRAM_TIMEOUT_MS,
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
         windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       },
       (error, stdout, stderr) =>
-        resolve({ ok: !error, output: lastLines(`${stdout}\n${stderr}`) }),
+        resolve({
+          ok: !error,
+          output: lastLines(`${stdout}\n${stderr}`),
+          stdout,
+        }),
     )
     child.stdin?.end() // `claude -p` waits for input otherwise
   })
@@ -307,7 +318,7 @@ async function setUpClaude(claude: string, name: string, plugin?: string) {
     // `claude plugin` commands don't register a marketplace that's only in
     // settings; a headless run does. `/usage` answers without a model.
     // prettier-ignore
-    await runClaude(claude, [
+    await runProgram(claude, [
       "--setting-sources", "user",
       "--strict-mcp-config",
       "--no-session-persistence",
@@ -322,7 +333,7 @@ async function setUpClaude(claude: string, name: string, plugin?: string) {
   const steps = [["plugin", "marketplace", "update", name]]
   if (plugin) steps.push(["plugin", "install", `${plugin}@${name}`])
   for (const args of steps) {
-    const { ok, output } = await runClaude(claude, args, env)
+    const { ok, output } = await runProgram(claude, args, env)
     if (!ok) throw new Error(`"claude ${args.join(" ")}" failed:\n${output}`)
   }
 }
@@ -334,14 +345,17 @@ const pluginList = ({ plugins }: Catalog) =>
     )
     .join("\n")
 
+/** Root would end up owning the sign-in and the settings. */
+export const underSudo = () =>
+  process.getuid?.() === 0 && !!process.env.SUDO_USER
+
 export async function addMarketplace(
   server: string,
   plugin: string | undefined,
   deps: SignInDeps,
 ): Promise<number> {
   const say = (message: string) => process.stderr.write(`${message}\n`)
-  // Root would end up owning the sign-in and the settings.
-  if (process.getuid?.() === 0 && process.env.SUDO_USER) {
+  if (underSudo()) {
     say("Run this without sudo: it sets up Claude Code for your own user.")
     return 1
   }
@@ -377,7 +391,7 @@ export async function addMarketplace(
       : `The marketplace "${name}" is already in ${file}`,
   )
 
-  const claude = findClaude()
+  const claude = findProgram("claude")
   let ready = false
   if (!claude) {
     say("The claude command isn't on your PATH.")

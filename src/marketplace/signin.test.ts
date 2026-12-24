@@ -127,6 +127,10 @@ beforeEach(async () => {
           .update(params.get("code_verifier")!)
           .digest("base64url")
         if (digest !== challenge) return reply(400, { error: "invalid_grant" })
+        // The sign-in only ever asks for a marketplace-only token.
+        if (params.get("resource") !== "urn:willow:plugin-marketplace") {
+          return reply(400, { error: "invalid_target" })
+        }
       }
       return reply(tokenStatus, {
         access_token: "new-access",
@@ -176,8 +180,14 @@ test("token starts one sign-in and doesn't wait when signed out", async () => {
   assert.equal(output, "")
   assert.equal(logins, 1)
 
-  const old = new Date(Date.now() - 31 * 60 * 1000)
-  fs.utimesSync(stateFile("opened"), old, old)
+  const hoursAgo = (hours: number) => {
+    const at = new Date(Date.now() - hours * 60 * 60 * 1000)
+    fs.utimesSync(stateFile("opened"), at, at)
+  }
+  hoursAgo(23)
+  assert.equal(await run("token"), 1)
+  assert.equal(logins, 1)
+  hoursAgo(25)
   assert.equal(await run("token"), 1)
   assert.equal(logins, 2)
 })
